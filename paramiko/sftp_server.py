@@ -315,8 +315,8 @@ class SFTPServer(BaseSFTP, SubsystemHandler):
                 request_number, SFTP_FAILURE, "No supported hash types found"
             )
             return
+        st = f.stat()
         if length == 0:
-            st = f.stat()
             if not issubclass(type(st), SFTPAttributes):
                 self._send_status(request_number, st, "Unable to stat file")
                 return
@@ -329,25 +329,44 @@ class SFTPServer(BaseSFTP, SubsystemHandler):
             )
             return
 
+        end = start + length
+        # Never hash past the size the file had when the request arrived, so
+        # a file that never reports EOF (e.g. a device) can't pin this thread.
+        size = self._check_file_size(f, st)
+        if size is not None:
+            end = min(end, size)
+
         sum_out = bytes()
         offset = start
-        while offset < start + length:
-            blocklen = min(block_size, start + length - offset)
-            # don't try to read more than about 64KB at a time
-            chunklen = min(blocklen, 65536)
+        eof = False
+        while offset < end and not eof:
+            blocklen = min(block_size, end - offset)
             count = 0
             hash_obj = alg()
             while count < blocklen:
+                # don't try to read more than about 64KB at a time
+                chunklen = min(blocklen - count, 65536)
                 data = f.read(offset, chunklen)
+                if not isinstance(data, bytes) and data == SFTP_EOF:
+                    data = bytes()
                 if not isinstance(data, bytes):
                     self._send_status(
                         request_number, data, "Unable to hash file"
                     )
                     return
+                if len(data) == 0:
+                    eof = True
+                    break
+                data = data[:chunklen]
                 hash_obj.update(data)
                 count += len(data)
-                offset += count
-            sum_out += hash_obj.digest()
+                offset += len(data)
+            if count > 0:
+                sum_out += hash_obj.digest()
+
+        if len(sum_out) == 0:
+            self._send_status(request_number, SFTP_EOF)
+            return
 
         msg = Message()
         msg.add_int(request_number)
@@ -355,6 +374,20 @@ class SFTPServer(BaseSFTP, SubsystemHandler):
         msg.add_string(algname)
         msg.add_bytes(sum_out)
         self._send_packet(CMD_EXTENDED_REPLY, msg)
+
+    @staticmethod
+    def _check_file_size(f, st):
+        if issubclass(type(st), SFTPAttributes):
+            size = getattr(st, "st_size", None)
+            if size is not None:
+                return size
+        # The default SFTPHandle.stat is unsupported; fall back to the
+        # underlying file of handles built on ``readfile``.
+        readfile = getattr(f, "readfile", None)
+        try:
+            return os.fstat(readfile.fileno()).st_size
+        except (AttributeError, OSError, ValueError):
+            return None
 
     def _convert_pflags(self, pflags):
         """convert SFTP-style open() flags to Python's os.open() flags"""
