@@ -103,7 +103,7 @@ from paramiko.kex_group14 import KexGroup14SHA256
 from paramiko.kex_group16 import KexGroup16SHA512
 from paramiko.kex_mlkem import KexMLKEM768X25519
 from paramiko.message import Message
-from paramiko.packet import NeedRekeyException, Packetizer
+from paramiko.packet import NeedRekeyException, Packetizer, PacketTooLarge
 from paramiko.pkey import PKey
 from paramiko.primes import ModulusPack
 from paramiko.rsakey import RSAKey
@@ -2143,7 +2143,10 @@ class Transport(threading.Thread, ClosingContextManager):
                         "server" if self.server_mode else "client", e
                     ),
                 )
-                self._log(ERROR, util.tb_strings())
+                # Peer-triggered and possible before auth; formatting a
+                # traceback for every such connection only costs us.
+                if not isinstance(e, PacketTooLarge):
+                    self._log(ERROR, util.tb_strings())
                 self.saved_exception = e
             except EOFError as e:
                 self._log(DEBUG, "EOF in transport thread")

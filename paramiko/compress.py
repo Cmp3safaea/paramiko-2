@@ -22,6 +22,8 @@ Compression implementations for a Transport.
 
 import zlib
 
+from paramiko.packet import Packetizer, PacketTooLarge
+
 
 class ZlibCompressor:
     def __init__(self):
@@ -33,8 +35,20 @@ class ZlibCompressor:
 
 
 class ZlibDecompressor:
-    def __init__(self):
+    def __init__(self, max_length=None):
         self.z = zlib.decompressobj()
+        if max_length is None:
+            max_length = Packetizer.MAX_PACKET_LENGTH
+        self.max_length = max_length
 
     def __call__(self, data):
-        return self.z.decompress(data)
+        # Bound the inflated size too, or a packet under the length ceiling
+        # could still expand to an arbitrarily large payload.
+        out = self.z.decompress(data, self.max_length + 1)
+        if len(out) > self.max_length:
+            raise PacketTooLarge(
+                "Decompressed packet exceeds maximum of {}".format(
+                    self.max_length
+                )
+            )
+        return out
