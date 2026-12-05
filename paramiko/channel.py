@@ -1038,11 +1038,10 @@ class Channel(ClosingContextManager):
 
     def _feed(self, m):
         if isinstance(m, bytes):
-            # passed from _feed_extended
-            s = m
-        else:
-            s = m.get_binary()
-        self.in_buffer.feed(s)
+            # passed from set_combine_stderr; already charged to the window
+            self.in_buffer.feed(m)
+            return
+        self._feed_within_window(m.get_binary(), stderr=False)
 
     def _feed_extended(self, m):
         code = m.get_int()
@@ -1052,10 +1051,27 @@ class Channel(ClosingContextManager):
                 ERROR, "unknown extended_data type {}; discarding".format(code)
             )
             return
-        if self.combine_stderr:
-            self._feed(s)
-        else:
-            self.in_stderr_buffer.feed(s)
+        self._feed_within_window(s, stderr=True)
+
+    def _feed_within_window(self, s, stderr):
+        # The window check, its decrement and the append must happen under
+        # one lock so that no payload is stored past the advertised window.
+        self.lock.acquire()
+        try:
+            if len(s) > self.in_window_size:
+                raise SSHException(
+                    "Channel {} peer sent {} bytes, exceeding the remaining "
+                    "receive window of {} bytes".format(
+                        self.chanid, len(s), self.in_window_size
+                    )
+                )
+            self.in_window_size -= len(s)
+            if stderr and not self.combine_stderr:
+                self.in_stderr_buffer.feed(s)
+            else:
+                self.in_buffer.feed(s)
+        finally:
+            self.lock.release()
 
     def _window_adjust(self, m):
         nbytes = m.get_int()
@@ -1287,6 +1303,7 @@ class Channel(ClosingContextManager):
                 )
             out = self.in_window_sofar
             self.in_window_sofar = 0
+            self.in_window_size += out
             return out
         finally:
             self.lock.release()
