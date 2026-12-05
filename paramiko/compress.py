@@ -22,6 +22,12 @@ Compression implementations for a Transport.
 
 import zlib
 
+from paramiko.ssh_exception import SSHException
+
+# Largest payload a single compressed packet may expand to. Matches the
+# OpenSSH packet ceiling and stays well above RFC 4253's 32768-byte minimum.
+MAX_DECOMPRESSED_SIZE = 256 * 1024
+
 
 class ZlibCompressor:
     def __init__(self):
@@ -33,8 +39,16 @@ class ZlibCompressor:
 
 
 class ZlibDecompressor:
-    def __init__(self):
+    def __init__(self, max_size=MAX_DECOMPRESSED_SIZE):
         self.z = zlib.decompressobj()
+        self.max_size = max_size
 
     def __call__(self, data):
-        return self.z.decompress(data)
+        # Asking for one byte past the cap means a result within the cap left
+        # zlib's output buffer unfilled, so no further output is pending.
+        out = self.z.decompress(data, self.max_size + 1)
+        if len(out) > self.max_size:
+            raise SSHException(
+                "Decompressed packet exceeds {} bytes".format(self.max_size)
+            )
+        return out

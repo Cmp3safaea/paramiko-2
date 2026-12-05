@@ -1738,10 +1738,13 @@ class Transport(threading.Thread, ClosingContextManager):
             ``True`` to ask the remote client/server to compress traffic;
             ``False`` to refuse compression
 
+        Only the delayed ``zlib@openssh.com`` method is offered, so compression
+        never starts before authentication succeeds.
+
         .. versionadded:: 1.5.2
         """
         if compress:
-            self._preferred_compression = ("zlib@openssh.com", "zlib", "none")
+            self._preferred_compression = ("zlib@openssh.com", "none")
         else:
             self._preferred_compression = ("none",)
 
