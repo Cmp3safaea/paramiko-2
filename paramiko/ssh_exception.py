@@ -230,6 +230,16 @@ class CouldNotCanonicalize(SSHException):
     pass
 
 
+class UnsafeHostname(SSHException):
+    """
+    Raised when a hostname that is not a plain hostname would be substituted
+    into a command run on behalf of SSH config (``Match exec`` or
+    ``ProxyCommand``).
+    """
+
+    pass
+
+
 class ConfigParseError(SSHException):
     """
     A fatal error was encountered trying to parse SSH config data.
