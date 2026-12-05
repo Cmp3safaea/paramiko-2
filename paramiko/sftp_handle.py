@@ -21,7 +21,7 @@ Abstraction of an SFTP file handle (for server mode).
 """
 
 import os
-from paramiko.sftp import SFTP_OP_UNSUPPORTED, SFTP_OK
+from paramiko.sftp import SFTP_MAX_READ_SIZE, SFTP_OP_UNSUPPORTED, SFTP_OK
 from paramiko.util import ClosingContextManager
 
 
@@ -83,7 +83,9 @@ class SFTPHandle(ClosingContextManager):
         The default implementation checks for an attribute on ``self`` named
         ``readfile``, and if present, performs the read operation on the Python
         file-like object found there.  (This is meant as a time saver for the
-        common case where you are wrapping a Python file object.)
+        common case where you are wrapping a Python file object.)  It reads at
+        most ``SFTP_MAX_READ_SIZE`` (64 KiB) bytes per call, since ``length``
+        is supplied by the client.
 
         :param offset: position in the file to start reading from.
         :param int length: number of bytes to attempt to read.
@@ -98,7 +100,7 @@ class SFTPHandle(ClosingContextManager):
             if offset != self.__tell:
                 readfile.seek(offset)
                 self.__tell = offset
-            data = readfile.read(length)
+            data = readfile.read(min(length, SFTP_MAX_READ_SIZE))
         except IOError as e:
             self.__tell = None
             return SFTPServer.convert_errno(e.errno)

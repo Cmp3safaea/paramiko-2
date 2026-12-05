@@ -67,6 +67,7 @@ from paramiko.sftp import (
     SFTP_FLAG_READ,
     SFTP_FLAG_TRUNC,
     SFTP_FLAG_WRITE,
+    SFTP_MAX_READ_SIZE,
     SFTP_NO_SUCH_FILE,
     SFTP_OK,
     SFTP_OP_UNSUPPORTED,
@@ -333,8 +334,7 @@ class SFTPServer(BaseSFTP, SubsystemHandler):
         offset = start
         while offset < start + length:
             blocklen = min(block_size, start + length - offset)
-            # don't try to read more than about 64KB at a time
-            chunklen = min(blocklen, 65536)
+            chunklen = min(blocklen, SFTP_MAX_READ_SIZE)
             count = 0
             hash_obj = alg()
             while count < blocklen:
@@ -400,7 +400,7 @@ class SFTPServer(BaseSFTP, SubsystemHandler):
         elif t == CMD_READ:
             handle = msg.get_binary()
             offset = msg.get_int64()
-            length = msg.get_int()
+            length = min(msg.get_int(), SFTP_MAX_READ_SIZE)
             if handle not in self.file_table:
                 self._send_status(
                     request_number, SFTP_BAD_MESSAGE, "Invalid handle"
