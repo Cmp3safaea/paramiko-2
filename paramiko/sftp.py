@@ -83,6 +83,10 @@ SFTP_FLAG_EXCL = 0x20
 
 _VERSION = 3
 
+# Largest single read the server will perform for a client. The read length
+# comes from the client and is not bounded by the packet carrying it.
+SFTP_MAX_READ_SIZE = 64 * 1024
+
 
 # for debugging
 CMD_NAMES = {
