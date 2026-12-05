@@ -37,7 +37,11 @@ try:
 except ImportError as e:
     invoke_import_error = e
 
-from .ssh_exception import ConfigParseError, CouldNotCanonicalize
+from .ssh_exception import (
+    ConfigParseError,
+    CouldNotCanonicalize,
+    UnsafeHostname,
+)
 
 SSH_PORT = 22
 
@@ -67,6 +71,13 @@ class SSHConfig:
         # enough (no actual match-exec config key to be confused with).
         "match-exec": ["%C", "%d", "%h", "%L", "%l", "%n", "%p", "%r", "%u"],
     }
+
+    # Keys whose tokenized values are executed as commands, and the tokens in
+    # them that carry a (possibly caller-supplied) hostname. Those hostnames
+    # must not contain anything a shell would interpret.
+    COMMAND_CONFIG_KEYS = ("match-exec", "proxycommand")
+    HOSTNAME_TOKENS = ("%h", "%n")
+    SAFE_HOSTNAME_REGEX = re.compile(r"[A-Za-z0-9._:%-]*")
 
     def __init__(self):
         """
@@ -461,14 +472,34 @@ class SSHConfig:
             "%u": user,
             "~": homedir,
         }
-        # Do the thing with the stuff
-        tokenized = value
-        for find, replace in replacements.items():
-            if find not in allowed_tokens:
-                continue
-            tokenized = tokenized.replace(find, str(replace))
+        if key in self.COMMAND_CONFIG_KEYS:
+            for token in self.HOSTNAME_TOKENS:
+                if token in allowed_tokens and token in value:
+                    self._check_command_hostname(replacements[token], key)
+        # Substitute in a single pass, so that text coming from a replacement
+        # value is never itself treated as a token.
+        tokens = [x for x in replacements if x in allowed_tokens]
+        pattern = re.compile("|".join(re.escape(x) for x in tokens))
+        tokenized = pattern.sub(
+            lambda match: str(replacements[match.group(0)]), value
+        )
         # TODO: log? eg that value -> tokenized
         return tokenized
+
+    def _check_command_hostname(self, hostname, key):
+        """
+        Raise `.UnsafeHostname` unless ``hostname`` is safe to place into the
+        command given by config ``key``.
+        """
+        hostname = str(hostname)
+        if hostname.startswith("-") or not self.SAFE_HOSTNAME_REGEX.fullmatch(
+            hostname
+        ):
+            raise UnsafeHostname(
+                "Refusing to substitute hostname {!r} into {}".format(
+                    hostname, key
+                )
+            )
 
     def _allowed_tokens(self, key):
         """

@@ -64,6 +64,7 @@ from paramiko.ssh_exception import (
     PasswordRequiredException,
     ProxyCommandFailure,
     SSHException,
+    UnsafeHostname,
 )
 from paramiko.server import ServerInterface, SubsystemHandler, InteractiveQuery
 from paramiko.rsakey import RSAKey
