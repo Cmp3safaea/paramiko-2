@@ -55,6 +55,14 @@ class NeedRekeyException(Exception):
     pass
 
 
+class PacketTooLarge(SSHException):
+    """
+    Exception indicating the peer sent a packet length over the ceiling.
+    """
+
+    pass
+
+
 def first_arg(e):
     arg = None
     if type(e.args) is tuple and len(e.args) > 0:
@@ -77,6 +85,11 @@ class Packetizer:
     REKEY_PACKETS_OVERFLOW_MAX = pow(2, 29)
     # Allow receiving this many bytes after a re-key request before terminating
     REKEY_BYTES_OVERFLOW_MAX = pow(2, 29)
+
+    # Largest inbound packet_length accepted from the peer (same ceiling as
+    # OpenSSH). The length is read before it can be authenticated, so it must
+    # be bounded before the rest of the packet is buffered.
+    MAX_PACKET_LENGTH = 256 * 1024
 
     def __init__(self, socket):
         self.__socket = socket
@@ -495,7 +508,7 @@ class Packetizer:
         """
         header = self.read_all(self.__block_size_in, check_rekey=True)
         if self.__etm_in:
-            packet_size = struct.unpack(">I", header[:4])[0]
+            packet_size = self._read_packet_length(header)
             remaining = packet_size - self.__block_size_in + 4
             packet = header[4:] + self.read_all(remaining, check_rekey=False)
             mac = self.read_all(self.__mac_size_in, check_rekey=False)
@@ -513,7 +526,7 @@ class Packetizer:
         if self.__aead_in:
             # Grab unencrypted (considered 'additional data' under GCM) packet
             # length.
-            packet_size = struct.unpack(">I", header[:4])[0]
+            packet_size = self._read_packet_length(header)
             aad = header[:4]
             remaining = (
                 packet_size - self.__block_size_in + 4 + self.__mac_size_in
@@ -535,7 +548,7 @@ class Packetizer:
             packet = header
         # Otherwise, use the older non-ETM logic
         else:
-            packet_size = struct.unpack(">I", header[:4])[0]
+            packet_size = self._read_packet_length(header)
 
             # leftover contains decrypted bytes from the first block (after the
             # length field)
@@ -655,6 +668,16 @@ class Packetizer:
         if now > self.__keepalive_last + self.__keepalive_interval:
             self.__keepalive_callback()
             self.__keepalive_last = now
+
+    def _read_packet_length(self, header):
+        packet_size = struct.unpack(">I", header[:4])[0]
+        if packet_size > self.MAX_PACKET_LENGTH:
+            raise PacketTooLarge(
+                "Packet length {} exceeds maximum of {}".format(
+                    packet_size, self.MAX_PACKET_LENGTH
+                )
+            )
+        return packet_size
 
     def _read_timeout(self, timeout):
         start = time.time()
