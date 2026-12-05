@@ -62,6 +62,10 @@ from paramiko.ssh_exception import (
 )
 from paramiko.util import b, u
 
+# Most keyboard-interactive prompts or responses accepted in one message; the
+# wire count is a peer-controlled uint32.
+MAX_INTERACTIVE_FIELDS = 32
+
 
 class AuthHandler:
     """
@@ -82,6 +86,7 @@ class AuthHandler:
         # for server mode:
         self.auth_username = None
         self.auth_fail_count = 0
+        self._interactive_pending = False
 
     def _log(self, *args):
         return self.transport._log(*args)
@@ -401,6 +406,7 @@ class AuthHandler:
         for p in q.prompts:
             m.add_string(p[0])
             m.add_boolean(p[1])
+        self._interactive_pending = True
         self.transport._send_message(m)
 
     def _parse_userauth_request(self, m):
@@ -415,6 +421,8 @@ class AuthHandler:
         if self.authenticated:
             # ignore
             return
+        # A new request abandons any outstanding keyboard-interactive exchange.
+        self._interactive_pending = False
         username = m.get_text()
         service = m.get_text()
         method = m.get_text()
@@ -577,6 +585,12 @@ class AuthHandler:
         instructions = m.get_text()
         m.get_binary()  # lang
         prompts = m.get_int()
+        if prompts > MAX_INTERACTIVE_FIELDS:
+            raise SSHException(
+                "Too many prompts in info request from server ({})".format(
+                    prompts
+                )
+            )
         prompt_list = []
         for i in range(prompts):
             prompt_list.append((m.get_text(), m.get_boolean()))
@@ -594,7 +608,18 @@ class AuthHandler:
     def _parse_userauth_info_response(self, m):
         if not self.transport.server_mode:
             raise SSHException("Illegal info response from server")
+        if self.authenticated or not self._interactive_pending:
+            self._log(DEBUG, "Ignoring unsolicited info response")
+            return
+        self._interactive_pending = False
         n = m.get_int()
+        if n > MAX_INTERACTIVE_FIELDS:
+            self._log(
+                WARNING,
+                "Too many responses in info response ({})".format(n),
+            )
+            self._disconnect_no_more_auth()
+            return
         responses = []
         for i in range(n):
             responses.append(m.get_text())
