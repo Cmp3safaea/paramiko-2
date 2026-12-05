@@ -102,6 +102,27 @@ class KexGexSHA256:
 
     # ...internals...
 
+    @staticmethod
+    def _check_group(p, g, min_bits, max_bits, source):
+        bitlen = util.bit_length(p)
+        if (bitlen < min_bits) or (bitlen > max_bits):
+            raise SSHException(
+                "{} gex p is out of range ({} bits, want {} to {})".format(
+                    source, bitlen, min_bits, max_bits
+                )
+            )
+        if p % 2 == 0:
+            raise SSHException("{} gex p is not odd".format(source))
+        if (g < 2) or (g > p - 2):
+            raise SSHException("{} gex g is out of range".format(source))
+        return bitlen
+
+    @staticmethod
+    def _check_public(value, p, label):
+        # Values outside 2 .. p-2 (0, 1, p-1) force a degenerate shared secret
+        if (value < 2) or (value > p - 2):
+            raise SSHException("{} is out of range".format(label))
+
     def _generate_x(self):
         # generate an "x" (1 < x < (p-1)/2).
         q = (self.p - 1) // 2
@@ -186,19 +207,20 @@ class KexGexSHA256:
         self.old_style = True
 
     def _parse_kexdh_gex_group(self, m):
-        self.p = m.get_mpint()
-        self.g = m.get_mpint()
-        # reject if p's bit length < 1024 or > 8192
-        bitlen = util.bit_length(self.p)
-        if (bitlen < 1024) or (bitlen > 8192):
-            raise SSHException(
-                "Server-generated gex p (don't ask) is out of range "
-                "({} bits)".format(bitlen)
-            )
+        p = m.get_mpint()
+        g = m.get_mpint()
+        # reject a group outside the bit range we asked for, or a degenerate
+        # generator, before computing or sending anything from it
+        bitlen = self._check_group(
+            p, g, self.min_bits, self.max_bits, "Server-generated"
+        )
+        self.p, self.g = p, g
         self.transport._log(DEBUG, "Got server p ({} bits)".format(bitlen))
         self._generate_x()
         # now compute e = g^x mod p
-        self.e = pow(self.g, self.x, self.p)
+        e = pow(self.g, self.x, self.p)
+        self._check_public(e, self.p, 'Client kex "e"')
+        self.e = e
         m = Message()
         m.add_byte(c_MSG_KEXDH_GEX_INIT)
         m.add_mpint(self.e)
@@ -207,11 +229,11 @@ class KexGexSHA256:
 
     def _parse_kexdh_gex_init(self, m):
         self.e = m.get_mpint()
-        if (self.e < 1) or (self.e > self.p - 1):
-            raise SSHException('Client kex "e" is out of range')
+        self._check_public(self.e, self.p, 'Client kex "e"')
         self._generate_x()
         self.f = pow(self.g, self.x, self.p)
         K = pow(self.e, self.x, self.p)
+        self._check_public(K, self.p, "Shared secret")
         key = self.transport.get_server_key().asbytes()
         # okay, build up the hash H of
         # (V_C || V_S || I_C || I_S || K_S || min || n || max || p || g || e || f || K)  # noqa
@@ -252,9 +274,9 @@ class KexGexSHA256:
         host_key = m.get_string()
         self.f = m.get_mpint()
         sig = m.get_string()
-        if (self.f < 1) or (self.f > self.p - 1):
-            raise SSHException('Server kex "f" is out of range')
+        self._check_public(self.f, self.p, 'Server kex "f"')
         K = pow(self.f, self.x, self.p)
+        self._check_public(K, self.p, "Shared secret")
         # okay, build up the hash H of
         # (V_C || V_S || I_C || I_S || K_S || min || n || max || p || g || e || f || K)  # noqa
         hm = Message()
