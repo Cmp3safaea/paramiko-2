@@ -97,7 +97,7 @@ class KexGroup14SHA256:
         # client mode
         host_key = m.get_string()
         self.f = m.get_mpint()
-        if (self.f < 1) or (self.f > self.P - 1):
+        if (self.f < 2) or (self.f > self.P - 2):
             raise SSHException('Server kex "f" is out of range')
         sig = m.get_binary()
         K = pow(self.f, self.x, self.P)
@@ -121,7 +121,7 @@ class KexGroup14SHA256:
     def _parse_kexdh_init(self, m):
         # server mode
         self.e = m.get_mpint()
-        if (self.e < 1) or (self.e > self.P - 1):
+        if (self.e < 2) or (self.e > self.P - 2):
             raise SSHException('Client kex "e" is out of range')
         K = pow(self.e, self.x, self.P)
         key = self.transport.get_server_key().asbytes()

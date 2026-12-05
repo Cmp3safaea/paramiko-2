@@ -2,6 +2,13 @@
 Changelog
 =========
 
+- :bug:`-` The ``diffie-hellman-group-exchange-sha256`` client accepted any
+  server-chosen modulus of 1024 bits or more, despite requesting at least 2048,
+  and did not validate the server's generator. It now rejects a modulus outside
+  the requested range, an even modulus, and a generator outside 2 to p-2,
+  before sending its own public value. Group-exchange and group14/16 also now
+  reject public values of 1 or p-1, and group-exchange rejects a degenerate
+  shared secret before it is used.
 - :release:`5.1.0 <2026-10-17>`
 - :release:`5.0.1 <2026-10-17>`
 - :bug:`2462` (w/ earlier fix attempts :issue:`2475` and :issue:`2465`) An API
