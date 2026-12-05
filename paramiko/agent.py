@@ -441,8 +441,10 @@ class AgentKey(PKey):
         self.agent = agent
         self.blob = blob
         self.comment = comment
-        msg = Message(blob)
-        self.name = msg.get_text()
+        try:
+            self.name = Message(blob).get_text()
+        except SSHException:
+            self.name = ""
         self._logger = get_logger(__file__)
         self.inner_key = None
         try:

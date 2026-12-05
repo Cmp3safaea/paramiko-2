@@ -140,6 +140,9 @@ except ImportError:
 # for thread cleanup
 _active_threads = []
 
+# RFC 8308 defines only a handful of extensions; the count is peer-controlled.
+MAX_EXT_INFO_COUNT = 64
+
 
 def _join_lingering_threads():
     for thr in _active_threads:
@@ -2741,8 +2744,12 @@ class Transport(threading.Thread, ClosingContextManager):
     def _parse_ext_info(self, msg):
         # Packet is a count followed by that many key-string to possibly-bytes
         # pairs.
+        count = msg.get_int()
+        if count > MAX_EXT_INFO_COUNT:
+            err = "EXT_INFO declares {} extensions, limit is {}"
+            raise SSHException(err.format(count, MAX_EXT_INFO_COUNT))
         extensions = {}
-        for _ in range(msg.get_int()):
+        for _ in range(count):
             name = msg.get_text()
             value = msg.get_string()
             extensions[name] = value
